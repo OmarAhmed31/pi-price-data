@@ -2,7 +2,7 @@ name: prices
 on:
   workflow_dispatch:
   schedule:
-    - cron: "17 */6 * * *"
+    - cron: "23 */2 * * *"   # GitHub skips some runs: many tries, and a run stops at once when the data is under 5 hours old
 permissions:
   contents: write
 concurrency: prices
@@ -12,20 +12,30 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - name: Is a refresh due?
+        id: due
+        run: |
+          git fetch -q origin data
+          age=$(( $(date +%s) - $(git log -1 --format=%ct origin/data) )); echo "data age: $((age/60)) min"
+          if [ "${{ github.event_name }}" = schedule ] && [ $age -lt 18000 ]; then echo "go=0" >> $GITHUB_OUTPUT; else echo "go=1" >> $GITHUB_OUTPUT; fi
       - name: Bring back the saved files (the exchanges keep only a short futures history)
+        if: steps.due.outputs.go == '1'
         run: |
           set -e
           git fetch -q origin data
           git archive origin/data data | tar -x
           wc -l data/*.csv | tee /tmp/before
       - name: Fetch
+        if: steps.due.outputs.go == '1'
         run: python3 tools/fetch.py
       - name: Never save less than what is already saved
+        if: steps.due.outputs.go == '1'
         run: |
           for f in data/pi_funding_gate.csv data/pi_stats_gate.csv data/pi_funding_okx.csv; do
             old=$(git show origin/data:$f | wc -l); new=$(wc -l < $f); echo "$f $old -> $new"; [ "$new" -ge "$old" ]
           done
       - name: Save to the data branch
+        if: steps.due.outputs.go == '1'
         run: |
           set -e
           mkdir -p /tmp/out && cp -r data /tmp/out/
